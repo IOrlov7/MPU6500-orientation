@@ -13,10 +13,33 @@ namespace MPU6500Visualizer
         private bool _isConnected = false;
         private int _successCount = 0;
 
+        // --- НОВЫЕ ПОЛЯ ---
+        private RotateTransform3D _boardRotateTransform;
+        private Quaternion _currentQuat = new Quaternion(0, 0, 0, 1); // Для сглаживания
+        private readonly Quaternion _initialCorrectionQuat; // Кватернион для коррекции осей
+        private readonly double _smoothingFactor = 0.6; // Коэффициент сглаживания (0.0 - макс, 1.0 - мин)
+        // --- КОНЕЦ НОВЫХ ПОЛЕЙ ---
+
         public MainWindow()
         {
             InitializeComponent();
             RefreshPorts();
+
+            // --- ИНИЦИАЛИЗАЦИЯ ТРАНСФОРМАЦИИ И КВАТЕРНИОНА КОРРЕКЦИИ ---
+            // Создаем трансформацию заранее
+            _boardRotateTransform = new RotateTransform3D(new QuaternionRotation3D(_currentQuat));
+
+            // Привязываем трансформацию к ModelVisual3D в XAML (BoardModelGroup)
+            BoardModelGroup.Transform = _boardRotateTransform;
+
+            // --- НАСТРОЙКА КОРРЕКЦИИ ОСЕЙ ---
+            // Подберите ось и угол поворота.
+            // Пример: если плата физически лежит Z-вверх, а в WPF "вверх" - Y, то:
+            // Поворот на 90 градусов вокруг оси X выровняет Z датчика с Y WPF.
+            var correctionAxis = new Vector3D(1, 0, 0); // Ось X
+            double correctionAngle = 90.0;             // Угол
+            _initialCorrectionQuat = new Quaternion(correctionAxis, correctionAngle);
+            // -------------------
         }
 
         private void RefreshPorts()
@@ -45,9 +68,9 @@ namespace MPU6500Visualizer
                 {
                     ReadTimeout = 1000,
                     WriteTimeout = 1000,
-                    NewLine = "\n",  // Явно указываем разделитель строк
-                    DtrEnable = true, // Включаем DTR для стабильной работы с ESP32
-                    RtsEnable = true  // Включаем RTS
+                    NewLine = "\n",
+                    DtrEnable = true,
+                    RtsEnable = true
                 };
                 _serialPort.DataReceived += SerialPort_DataReceived;
                 _serialPort.Open();
@@ -87,7 +110,7 @@ namespace MPU6500Visualizer
             DisconnectButton.IsEnabled = connected;
         }
 
-        private string _buffer = ""; // Буфер для накопления данных
+        private string _buffer = "";
 
         private void SerialPort_DataReceived(object sender, SerialDataReceivedEventArgs e)
         {
@@ -95,36 +118,25 @@ namespace MPU6500Visualizer
 
             try
             {
-                // Читаем все доступные данные и добавляем в буфер
                 _buffer += _serialPort.ReadExisting();
                 
-                // Список полных строк для обработки
                 List<string> completeLines = new List<string>();
                 
-                // Извлекаем полные строки из буфера
                 int newlineIndex;
                 while ((newlineIndex = _buffer.IndexOf('\n')) >= 0)
                 {
-                    // Извлекаем строку до символа \n
                     string line = _buffer.Substring(0, newlineIndex).Trim();
-                    
-                    // Удаляем обработанную часть из буфера (включая \n)
                     _buffer = _buffer.Substring(newlineIndex + 1);
-                    
-                    // Добавляем только непустые строки
                     if (!string.IsNullOrEmpty(line))
                     {
                         completeLines.Add(line);
                     }
                 }
                 
-                // Обрабатываем все полные строки в UI-потоке за один вызов
                 if (completeLines.Count > 0)
                 {
                     Dispatcher.Invoke(() =>
                     {
-                        // Обрабатываем только последнюю строку (самую свежую)
-                        // Это предотвращает "запаздывание" визуализации
                         ProcessData(completeLines[completeLines.Count - 1]);
                     });
                 }
@@ -139,7 +151,6 @@ namespace MPU6500Visualizer
             }
         }
 
-        // Вспомогательный метод для извлечения числа из строки вида "QW:0.0056"
         private float GetFloatValue(string labeledValue)
         {
             int colonIndex = labeledValue.IndexOf(':');
@@ -156,21 +167,17 @@ namespace MPU6500Visualizer
 
         private void ProcessData(string line)
         {
-            // Всегда показываем сырую строку
             RawDataText.Text = line;
 
-            // Проверяем, что это строка с данными
             if (!line.StartsWith("DATA"))
             {
-                return; // Игнорируем служебные сообщения, если они есть
+                return;
             }
 
             string[] parts = line.Split('|');
             
-            // Ожидаем 12 элементов: DATA | T | AX | AY | AZ | QW | QX | QY | QZ | R | P | Y
             if (parts.Length >= 12)
             {
-                // Извлекаем значения с помощью нашего умного парсера
                 float t  = GetFloatValue(parts[1]);
                 float ax = GetFloatValue(parts[2]);
                 float ay = GetFloatValue(parts[3]);
@@ -190,7 +197,6 @@ namespace MPU6500Visualizer
                 StatusText.Text = "Статус: Данные принимаются и обрабатываются";
                 StatusText.Foreground = System.Windows.Media.Brushes.Green;
 
-                // Красивый вывод распознанных данных
                 DataText.Foreground = System.Windows.Media.Brushes.Black;
                 DataText.Text = $"Время: {t:F1} мс\n\n" +
                                 $"Акселерометр:\n" +
@@ -202,11 +208,29 @@ namespace MPU6500Visualizer
                                 $"  Pitch: {p,7:F1}°\n" +
                                 $"  Yaw  : {y,7:F1}°";
 
-                // КОНВЕРТАЦИЯ КВАТЕРНИОНА: [W, X, Y, Z] (от ESP) -> [X, Y, Z, W] (требование WPF/Helix)
-                Quaternion quaternion = new Quaternion(qx, qy, -qz, qw);
-                
-                // Применение вращения к 3D-модели
-                BoardModelGroup.Transform = new RotateTransform3D(new QuaternionRotation3D(quaternion));
+                // --- ОБНОВЛЕННАЯ ЛОГИКА ПРИМЕНЕНИЯ КВАТЕРНИОНА ---
+                // 1. КОНВЕРТАЦИЯ: [W, X, Y, Z] (от ESP) -> [X, Y, Z, W] (WPF)
+                // Используем вашу оригинальную строку, но добавим коррекцию оси Z
+                // В оригинале было: new Quaternion(qx, qy, -qz, qw)
+                // Это тоже может быть частью "калибровки" осей в пространстве.
+                // Я оставлю это как есть, но вы можете регулировать знаки здесь или в коррекции.
+                Quaternion rawQuat = new Quaternion(qx, qy, -qz, qw); 
+
+                // 2. ПРИМЕНЕНИЕ КОРРЕКЦИИ ОСЕЙ: Умножаем кватернион датчика на кватернион коррекции
+                // Порядок: _initialCorrectionQuat * rawQuat
+                Quaternion correctedQuat = _initialCorrectionQuat * rawQuat;
+
+                // 3. ЭКСПОНЕНЦИАЛЬНОЕ СГЛАЖИВАНИЕ (SLERP)
+                // Это сглаживает резкие скачки и дрожание
+                _currentQuat = Quaternion.Slerp(_currentQuat, correctedQuat, _smoothingFactor);
+
+                // 4. ПРИМЕНЕНИЕ ТРАНСФОРМАЦИИ К МОДЕЛИ
+                // Обновляем кватернион внутри уже привязанной трансформации
+                if (_boardRotateTransform.Rotation is QuaternionRotation3D rotation3D)
+                {
+                    rotation3D.Quaternion = _currentQuat;
+                }
+                // ----------------------------------------
             }
             else
             {
