@@ -24,7 +24,6 @@ void setup() {
 void loop() {
     if (mpuHandler.readData()) {
         if (orientationHandler.updateOrientation()) {
-            // Углы R, P, Y уже в градусах!
             Serial.printf("DATA|T:%.1f|AX:%.2f|AY:%.2f|AZ:%.2f|"
                           "QW:%.4f|QX:%.4f|QY:%.4f|QZ:%.4f|"
                           "R:%.1f|P:%.1f|Y:%.1f\n",
@@ -32,9 +31,13 @@ void loop() {
                           l_mpuData.accelX, l_mpuData.accelY, l_mpuData.accelZ,
                           l_mpuData.quatW, l_mpuData.quatX, l_mpuData.quatY, l_mpuData.quatZ,
                           l_mpuData.roll, l_mpuData.pitch, l_mpuData.yaw);
+        } else {
+            // Если orientation не обновился, мы хотя бы узнаем почему
+            Serial.println("DEBUG: Orientation update failed (check isCalibrated or isError)");
         }
+    } else {
+        Serial.println("DEBUG: MPU read failed");
     }
     
-    // Задержка 10мс = 100Гц. Это должно совпадать с sampleFreq в Orientation_Handler!
     delay(10); 
 }

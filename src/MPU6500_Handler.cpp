@@ -31,7 +31,7 @@ bool MPU6500_Handler::calibrate(uint16_t samples) {
     double sumAx = 0, sumAy = 0, sumAz = 0;
     double sumGx = 0, sumGy = 0, sumGz = 0;
     
-    delay(100); // Даем датчику стабилизироваться после включения
+    delay(100); 
     
     for (uint16_t i = 0; i < samples; i++) {
         if (imu.Read()) {
@@ -42,36 +42,26 @@ bool MPU6500_Handler::calibrate(uint16_t samples) {
             sumGy += imu.gyro_y_radps();
             sumGz += imu.gyro_z_radps();
         }
-        delay(2); // Небольшая задержка между выборками (~500 Гц частота опроса)
+        delay(2); 
     }
     
-    // // Вычисляем средние значения и сохраняем как смещения (offset)
-    // g_mpuData.gyroOffsetX = sumGx / samples;
-    // g_mpuData.gyroOffsetY = sumGy / samples;
-    // g_mpuData.gyroOffsetZ = sumGz / samples;
-    
-    // g_mpuData.accelOffsetX = sumAx / samples;
-    // g_mpuData.accelOffsetY = sumAy / samples;
-    // g_mpuData.accelOffsetZ = sumAz / samples; // Компенсирует вектор гравитации в текущей ориентации
-    
-    // g_mpuData.isCalibrated = true;
-    // g_mpuData.lastCalibrationTime = millis();
-
     // Гироскоп: в покое скорости = 0. Вычитаем среднее.
     g_mpuData.gyroOffsetX = sumGx / samples;
     g_mpuData.gyroOffsetY = sumGy / samples;
     g_mpuData.gyroOffsetZ = sumGz / samples;
     
-    // Акселерометр: В покое он ДОЛЖЕН чувствовать гравитацию (около 9.81 м/с^2).
-    // По осям X и Y гравитации нет, вычитаем просто среднее (bias).
+    // Акселерометр: По осям X и Y гравитации нет, вычитаем просто среднее (bias).
     g_mpuData.accelOffsetX = sumAx / samples;
     g_mpuData.accelOffsetY = sumAy / samples;
     
     // По оси Z вычитаем bias, но ОСТАВЛЯЕМ 9.81!
     double meanZ = sumAz / samples;
-    // Если Z направлен вверх и показывает +9.81:
     g_mpuData.accelOffsetZ = meanZ - 9.81; 
-    // Если Z направлен вниз и показывает -9.81, используйте: meanZ + 9.81
+    
+    // !!! ВОТ ЭТОЙ СТРОКИ НЕ ХВАТАЛО !!!
+    g_mpuData.isCalibrated = true; 
+    
+    g_mpuData.lastCalibrationTime = millis();
     
     return true;
 }

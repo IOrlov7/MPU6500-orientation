@@ -166,78 +166,69 @@ namespace MPU6500Visualizer
         }
 
         private void ProcessData(string line)
-        {
-            RawDataText.Text = line;
+{
+    RawDataText.Text = line;
 
-            if (!line.StartsWith("DATA"))
-            {
-                return;
-            }
+    if (!line.StartsWith("DATA"))
+    {
+        return;
+    }
 
-            string[] parts = line.Split('|');
-            
-            if (parts.Length >= 12)
-            {
-                float t  = GetFloatValue(parts[1]);
-                float ax = GetFloatValue(parts[2]);
-                float ay = GetFloatValue(parts[3]);
-                float az = GetFloatValue(parts[4]);
-                
-                float qw = GetFloatValue(parts[5]);
-                float qx = GetFloatValue(parts[6]);
-                float qy = GetFloatValue(parts[7]);
-                float qz = GetFloatValue(parts[8]);
-                
-                float r = GetFloatValue(parts[9]);
-                float p = GetFloatValue(parts[10]);
-                float y = GetFloatValue(parts[11]);
+    string[] parts = line.Split('|');
+    
+    if (parts.Length >= 12)
+    {
+        float t  = GetFloatValue(parts[1]);
+        float ax = GetFloatValue(parts[2]);
+        float ay = GetFloatValue(parts[3]);
+        float az = GetFloatValue(parts[4]);
+        
+        float qw = GetFloatValue(parts[5]);
+        float qx = GetFloatValue(parts[6]);
+        float qy = GetFloatValue(parts[7]);
+        float qz = GetFloatValue(parts[8]);
+        
+        float r = GetFloatValue(parts[9]);
+        float p = GetFloatValue(parts[10]);
+        float y = GetFloatValue(parts[11]);
 
-                _successCount++;
-                UpdateCounterText.Text = $"Успешных обновлений: {_successCount}";
-                StatusText.Text = "Статус: Данные принимаются и обрабатываются";
-                StatusText.Foreground = System.Windows.Media.Brushes.Green;
+        _successCount++;
+        UpdateCounterText.Text = $"Успешных обновлений: {_successCount}";
+        StatusText.Text = "Статус: Данные принимаются и обрабатываются";
+        StatusText.Foreground = System.Windows.Media.Brushes.Green;
 
-                DataText.Foreground = System.Windows.Media.Brushes.Black;
-                DataText.Text = $"Время: {t:F1} мс\n\n" +
-                                $"Акселерометр:\n" +
-                                $"  X: {ax,7:F2}\n" +
-                                $"  Y: {ay,7:F2}\n" +
-                                $"  Z: {az,7:F2}\n\n" +
-                                $"Углы Эйлера (градусы):\n" +
-                                $"  Roll : {r,7:F1}°\n" +
-                                $"  Pitch: {p,7:F1}°\n" +
-                                $"  Yaw  : {y,7:F1}°";
+        DataText.Foreground = System.Windows.Media.Brushes.Black;
+        DataText.Text = $"Время: {t:F1} мс\n\n" +
+                        $"Акселерометр:\n" +
+                        $"  X: {ax,7:F2}\n" +
+                        $"  Y: {ay,7:F2}\n" +
+                        $"  Z: {az,7:F2}\n\n" +
+                        $"Углы Эйлера (градусы):\n" +
+                        $"  Roll : {r,7:F1}°\n" +
+                        $"  Pitch: {p,7:F1}°\n" +
+                        $"  Yaw  : {y,7:F1}°";
 
-                // --- ОБНОВЛЕННАЯ ЛОГИКА ПРИМЕНЕНИЯ КВАТЕРНИОНА ---
-                // 1. КОНВЕРТАЦИЯ: [W, X, Y, Z] (от ESP) -> [X, Y, Z, W] (WPF)
-                // Используем вашу оригинальную строку, но добавим коррекцию оси Z
-                // В оригинале было: new Quaternion(qx, qy, -qz, qw)
-                // Это тоже может быть частью "калибровки" осей в пространстве.
-                // Я оставлю это как есть, но вы можете регулировать знаки здесь или в коррекции.
-                Quaternion rawQuat = new Quaternion(qx, qy, -qz, qw); 
+        // --- ПУЛЕНЕПРОБИВАЕМАЯ ЛОГИКА ВРАЩЕНИЯ ---
+        
+        // 1. Базовый кватернион из данных (используем ваш оригинальный вариант с -qz)
+        Quaternion rawQuat = new Quaternion(qx, qy, -qz, qw);
 
-                // 2. ПРИМЕНЕНИЕ КОРРЕКЦИИ ОСЕЙ: Умножаем кватернион датчика на кватернион коррекции
-                // Порядок: _initialCorrectionQuat * rawQuat
-                Quaternion correctedQuat = _initialCorrectionQuat * rawQuat;
+        // 2. ВРЕМЕННО ОТКЛЮЧАЕМ коррекцию и сглаживание для диагностики!
+        // Если модель закрутится здесь, значит проблема была в математике коррекции.
+        Quaternion finalQuat = rawQuat; 
 
-                // 3. ЭКСПОНЕНЦИАЛЬНОЕ СГЛАЖИВАНИЕ (SLERP)
-                // Это сглаживает резкие скачки и дрожание
-                _currentQuat = Quaternion.Slerp(_currentQuat, correctedQuat, _smoothingFactor);
-
-                // 4. ПРИМЕНЕНИЕ ТРАНСФОРМАЦИИ К МОДЕЛИ
-                // Обновляем кватернион внутри уже привязанной трансформации
-                if (_boardRotateTransform.Rotation is QuaternionRotation3D rotation3D)
-                {
-                    rotation3D.Quaternion = _currentQuat;
-                }
-                // ----------------------------------------
-            }
-            else
-            {
-                DataText.Text = $"⚠️ Ошибка формата!\nОжидалось 12 элементов, получено: {parts.Length}";
-                DataText.Foreground = System.Windows.Media.Brushes.Red;
-            }
-        }
+        // 3. ПРИНУДИТЕЛЬНОЕ ОБНОВЛЕНИЕ WPF
+        // Создаем новые объекты Transform и Rotation. Это гарантированно триггерит перерисовку в WPF.
+        BoardModelGroup.Transform = new RotateTransform3D(new QuaternionRotation3D(finalQuat));
+        
+        // ----------------------------------------
+    }
+    else
+    {
+        DataText.Text = $"⚠️ Ошибка формата!\nОжидалось 12 элементов, получено: {parts.Length}";
+        DataText.Foreground = System.Windows.Media.Brushes.Red;
+    }
+}
 
         protected override void OnClosed(EventArgs e)
         {
