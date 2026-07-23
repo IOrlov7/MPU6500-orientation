@@ -1,0 +1,19 @@
+﻿# PlatformIO
+.pio/
+.vscode/
+
+# C# / .NET
+[Bb]in/
+[Oo]bj/
+*.user
+*.suo
+*.userprefs
+*.nupkg
+
+# IDE
+.idea/
+*.swp
+
+# OS
+Thumbs.db
+.DS_Store
