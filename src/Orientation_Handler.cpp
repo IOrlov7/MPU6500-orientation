@@ -1,12 +1,22 @@
 #include "Orientation_Handler.h"
-#include <math.h> // Для sin, cos, radians
+#include <math.h>
 
+static unsigned long lastUpdateTime = 0;
+
+// Конструктор принимает только частоту. Фильтр создается со значениями по умолчанию.
 Orientation_Handler::Orientation_Handler(float freq) : sampleFreq(freq) {
 }
 
 void Orientation_Handler::begin() {
-    // Инициализируем фильтр с заданной частотой выборки
+    // 1. Инициализируем фильтр с заданной частотой
     filter.begin(sampleFreq);
+    
+    // 2. ПРАВИЛЬНЫЙ СПОСОБ задания beta в стандартной библиотеке MadgwickAHRS:
+    // beta управляет скоростью коррекции от акселерометра. 
+    // 0.04f - отличный баланс для 100 Гц: достаточно быстро гасит дрейф, но не дергается от шума.
+    //filter.beta = 0.04f; 
+    
+    lastUpdateTime = micros();
 }
 
 bool Orientation_Handler::updateOrientation() {
@@ -14,13 +24,21 @@ bool Orientation_Handler::updateOrientation() {
         return false;
     }
 
+    // Вычисляем реальный dt между вызовами (в секундах)
+    unsigned long currentTime = micros();
+    float actualDt = (currentTime - lastUpdateTime) / 1000000.0f;
+    lastUpdateTime = currentTime;
+
+    // Ограничиваем dt для стабильности фильтра (от 5мс до 50мс)
+    if (actualDt < 0.005f) actualDt = 0.005f;
+    if (actualDt > 0.05f) actualDt = 0.05f;
+
     // Библиотека MadgwickAHRS требует гироскоп в градусах/сек!
     float gx_dps = degrees(l_mpuData.gyroX);
     float gy_dps = degrees(l_mpuData.gyroY);
     float gz_dps = degrees(l_mpuData.gyroZ);
 
     // updateIMU используется для систем без магнитометра (6 DOF)
-    // Передаем: gyro (dps), accel (любые единицы, они нормализуются)
     filter.updateIMU(gx_dps, gy_dps, gz_dps,
                      l_mpuData.accelX, l_mpuData.accelY, l_mpuData.accelZ);
 
@@ -30,7 +48,6 @@ bool Orientation_Handler::updateOrientation() {
     l_mpuData.yaw   = filter.getYaw();
 
     // Вычисляем кватернион из углов Эйлера (формула ZYX)
-    // Так как в библиотеке Arduino нет публичного геттера кватернионов
     float cy = cos(radians(l_mpuData.yaw) * 0.5f);
     float sy = sin(radians(l_mpuData.yaw) * 0.5f);
     float cp = cos(radians(l_mpuData.pitch) * 0.5f);

@@ -66,19 +66,44 @@ bool MPU6500_Handler::calibrate(uint16_t samples) {
     return true;
 }
 
+// Добавьте эти поля в начало файла (после глобальных переменных)
+static float filteredAccelX = 0;
+static float filteredAccelY = 0;
+static float filteredAccelZ = 9.81f;
+static bool firstRead = true;
+
 bool MPU6500_Handler::readData() {
     if (imu.Read()) {
         l_mpuData.isNewData = true;
         l_mpuData.lastReadTime = millis();
         
-        // Чтение и применение калибровки (вычитание смещения)
-        l_mpuData.accelX = imu.accel_x_mps2() - g_mpuData.accelOffsetX;
-        l_mpuData.accelY = imu.accel_y_mps2() - g_mpuData.accelOffsetY;
-        l_mpuData.accelZ = imu.accel_z_mps2() - g_mpuData.accelOffsetZ;
+        // Читаем сырые данные (без программных смещений - аппаратная компенсация уже работает)
+        float rawAx = imu.accel_x_mps2();
+        float rawAy = imu.accel_y_mps2();
+        float rawAz = imu.accel_z_mps2();
         
-        l_mpuData.gyroX = imu.gyro_x_radps() - g_mpuData.gyroOffsetX;
-        l_mpuData.gyroY = imu.gyro_y_radps() - g_mpuData.gyroOffsetY;
-        l_mpuData.gyroZ = imu.gyro_z_radps() - g_mpuData.gyroOffsetZ;
+        // Low-pass фильтр для акселерометра (коэффициент 0.2 = сильное сглаживание)
+        const float alpha = 0.2f;
+        
+        if (firstRead) {
+            filteredAccelX = rawAx;
+            filteredAccelY = rawAy;
+            filteredAccelZ = rawAz;
+            firstRead = false;
+        } else {
+            filteredAccelX = alpha * rawAx + (1 - alpha) * filteredAccelX;
+            filteredAccelY = alpha * rawAy + (1 - alpha) * filteredAccelY;
+            filteredAccelZ = alpha * rawAz + (1 - alpha) * filteredAccelZ;
+        }
+        
+        l_mpuData.accelX = filteredAccelX;
+        l_mpuData.accelY = filteredAccelY;
+        l_mpuData.accelZ = filteredAccelZ;
+        
+        // Гироскоп НЕ фильтруем - он и так достаточно чистый
+        l_mpuData.gyroX = imu.gyro_x_radps();
+        l_mpuData.gyroY = imu.gyro_y_radps();
+        l_mpuData.gyroZ = imu.gyro_z_radps();
         
         l_mpuData.temperature = imu.die_temp_c();
         l_mpuData.isError = false;

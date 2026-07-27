@@ -9,9 +9,14 @@ void setup() {
     Serial.begin(115200);
     delay(1000);
     
+    Serial.println("=== НАЧАЛО КАЛИБРОВКИ ===");
+    Serial.println("Положите датчик на ровную поверхность и НЕ ДВИГАЙТЕ!");
+    delay(2000); // Даём время убрать руки
+    
     if (mpuHandler.begin()) {
         Serial.println("MPU6500: OK. Калибровка...");
         mpuHandler.calibrate(500);
+        Serial.println("Калибровка завершена!");
     } else {
         Serial.println("MPU6500: FAIL");
         while (1) { delay(1000); }
